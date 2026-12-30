@@ -13,16 +13,16 @@ module SpinMill
       @start = start
       @current = start
       @block = block
+      @lock = Mutex.new
     end
 
     def next
-      value = @current
-      @current += 1
+      value = @lock.synchronize { (@current += 1) - 1 }
       @block ? @block.call(value) : value # strict: allow user sequence formatter block
     end
 
     def rewind!
-      @current = @start
+      @lock.synchronize { @current = @start }
       nil
     end
   end

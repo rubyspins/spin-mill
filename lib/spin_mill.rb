@@ -5,6 +5,7 @@ require_relative "spin_mill/version"
 require_relative "spin_mill/errors"
 require_relative "spin_mill/sequence"
 require_relative "spin_mill/definition"
+require_relative "spin_mill/plan"
 require_relative "spin_mill/builder"
 require_relative "spin_mill/registry"
 

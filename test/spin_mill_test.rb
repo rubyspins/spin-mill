@@ -183,3 +183,62 @@ rescue ArgumentError => e
   e.message
 end
 puts "cycle_err=#{cycle_err}"
+
+# A trait or child changes what other attributes derive from; each value is worked out once, for the last declaration
+SpinMill.reset!
+FakeUser.reset_ids!
+FakePost.reset_ids!
+SpinMill.define(:person, class: FakeUser) do |f|
+  f.attr(:email) { |a| "#{a[:name].downcase}@example.com" }
+  f.attr(:name, "Ada")
+  f.sequence(:role) { |n| "role-#{n}" }
+  f.transient(:tag, "base")
+  f.after_build { |user, tr| user.active = tr[:tag] }
+  f.trait(:bob) { |t| t.attr(:name, "Bob") }
+  f.trait(:boss) { |t| t.attr(:role, "boss") }
+end
+SpinMill.define(:kid, parent: :person) do |f|
+  f.attr(:name, "Kid")
+  f.transient(:tag, "kid")
+end
+puts "derived_trait=#{SpinMill.build(:person, :bob, :boss).email} derived_child=#{SpinMill.build(:kid, :boss).email}"
+puts "sequence_kept=#{SpinMill.build(:person).role}"
+puts "transient_child=#{SpinMill.build(:kid).active} transient_passed=#{SpinMill.build(:kid, tag: "mine").active}"
+
+# The last belongs_to of a name wins, nil means none, and build makes no other record
+SpinMill.define(:note, class: FakePost) do |f|
+  f.belongs_to(:user, factory: :person, foreign_key: :user_id)
+  f.attr(:title) { |a| "for #{a[:user_id].inspect}" }
+  f.trait(:by_kid) { |t| t.belongs_to(:user, factory: :kid, foreign_key: :user_id) }
+end
+note = SpinMill.create(:note, :by_kid)
+puts "assoc_trait=#{note.user_id}|#{note.title}|next=#{FakeUser.next_id}"
+puts "assoc_nil=#{SpinMill.create(:note, :by_kid, user: nil).title}|next=#{FakeUser.next_id}"
+puts "assoc_build=#{SpinMill.build(:note).title}|next=#{FakeUser.next_id}"
+
+# Defaults are copied, and mistakes are refused
+class Unsaved < FakeUser
+  def save = false
+end
+SpinMill.define(:tagged, class: FakeUser) { |f| f.attr(:name, ["a"]) }
+SpinMill.build(:tagged).name << "leak"
+puts "own_default=#{SpinMill.build(:tagged).name.inspect}"
+SpinMill.define(:unsaved, class: Unsaved) { |f| f.attr(:name, "x") }
+puts "err_unsaved=#{refusal { SpinMill.create(:unsaved) }}"
+SpinMill.define(:typo, class: FakeUser) { |f| f.attr(:email) { |a| a[:nmae] } }
+puts "err_attribute=#{refusal { SpinMill.build(:typo) }}"
+SpinMill.define(:round, class: FakeUser) do |f|
+  f.attr(:name) { |a| a[:email] }
+  f.attr(:email) { |a| a[:name] }
+end
+puts "err_circular=#{refusal { SpinMill.build(:round) }}"
+option_err = begin
+  SpinMill.define(:odd, class: FakeUser, saves_with: nil) { |f| f.attr(:name, "x") }
+  "missed"
+rescue ArgumentError => e
+  e.message
+end
+puts "err_option=#{option_err}"
+SpinMill.sequence(:shared)
+numbers = Array.new(4) { Thread.new { Array.new(200) { SpinMill.next(:shared) } } }.flat_map(&:value)
+puts "threads=#{numbers.uniq.length}"

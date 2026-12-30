@@ -18,6 +18,7 @@ module SpinMill
   def self.build_list: (Symbol | String name, Integer count, *untyped traits, **untyped overrides) -> Array[untyped]
   def self.create_list: (Symbol | String name, Integer count, *untyped traits, **untyped overrides) -> Array[untyped]
   def self.reset!: () -> nil
+  def self.fresh: (untyped value) -> untyped
 
   class Error < StandardError
   end
@@ -29,6 +30,15 @@ module SpinMill
   end
 
   class UnknownSequenceError < Error
+  end
+
+  class UnknownAttributeError < Error
+  end
+
+  class CircularAttributeError < Error
+  end
+
+  class NotSavedError < Error
   end
 
   class Sequence
@@ -46,11 +56,11 @@ module SpinMill
     attr_reader sequence: Sequence?
 
     def initialize: (name: Symbol, ?value: untyped, ?block: untyped, ?sequence: Sequence?) -> void
-    def evaluate: (?Hash[Symbol, untyped]? attrs, ?Hash[Symbol, untyped]? transients) -> untyped
+    def evaluate: (Values attrs, Hash[Symbol, untyped] transients) -> untyped
 
     private
 
-    def evaluate_block: (Hash[Symbol, untyped]? attrs, Hash[Symbol, untyped]? transients) -> untyped
+    def evaluate_block: (Values attrs, Hash[Symbol, untyped] transients) -> untyped
   end
 
   class AssociationEntry
@@ -67,11 +77,7 @@ module SpinMill
     attr_reader block: untyped
 
     def initialize: (name: Symbol, ?default: untyped, ?block: untyped) -> void
-    def evaluate: (?Hash[Symbol, untyped]? attrs, ?Hash[Symbol, untyped]? transients) -> untyped
-
-    private
-
-    def evaluate_block: (Hash[Symbol, untyped]? attrs, Hash[Symbol, untyped]? transients) -> untyped
+    def evaluate: () -> untyped
   end
 
   module DefinitionDsl
@@ -81,16 +87,13 @@ module SpinMill
     attr_reader after_build_hooks: Array[untyped]
     attr_reader after_create_hooks: Array[untyped]
 
-    def attr: (Symbol | String name, ?untyped value) ?{ () -> untyped } -> self
+    def attr: (Symbol | String name, ?untyped value) ?{ (Values, Hash[Symbol, untyped]) -> untyped } -> self
     def sequence: (Symbol | String name, ?Integer start) ?{ (Integer) -> untyped } -> self
     def belongs_to: (Symbol | String name, factory: Symbol | String, foreign_key: Symbol | String) -> self
     def transient: (Symbol | String name, ?untyped default) ?{ () -> untyped } -> self
     def after_build: () { (untyped, Hash[Symbol, untyped]) -> untyped } -> self
     def after_create: () { (untyped, Hash[Symbol, untyped]) -> untyped } -> self
     def rewind_sequences!: () -> nil
-    def each_attribute: () { (AttributeEntry) -> untyped } -> nil
-    def each_association: () { (AssociationEntry) -> untyped } -> nil
-    def each_transient: () { (TransientEntry) -> untyped } -> nil
 
     private
 
@@ -119,9 +122,30 @@ module SpinMill
     def trait: (Symbol | String name) { (TraitDefinition) -> untyped } -> self
     def find_trait: (Symbol name) -> TraitDefinition?
     def rewind_sequences!: () -> nil
-    def each_attribute: () { (AttributeEntry) -> untyped } -> nil
-    def each_association: () { (AssociationEntry) -> untyped } -> nil
-    def each_transient: () { (TransientEntry) -> untyped } -> nil
+  end
+
+  class Plan
+    attr_reader layers: Array[FactoryDefinition | TraitDefinition]
+    attr_reader attributes: Hash[Symbol, AttributeEntry]
+    attr_reader associations: Hash[Symbol, AssociationEntry]
+    attr_reader transients: Hash[Symbol, TransientEntry]
+
+    def initialize: (Array[FactoryDefinition | TraitDefinition] layers) -> void
+
+    private
+
+    def add: (FactoryDefinition | TraitDefinition layer) -> nil
+  end
+
+  class Values
+    def initialize: (Hash[Symbol, AttributeEntry] entries, Hash[Symbol, untyped] given, Array[Symbol] blank, Hash[Symbol, untyped] transients) -> void
+    def []: (Symbol | String name) -> untyped
+    def key?: (Symbol | String name) -> bool
+    def to_h: () -> Hash[Symbol, untyped]
+
+    private
+
+    def missing: (Symbol key) -> nil
   end
 
   class Resolved
@@ -139,17 +163,14 @@ module SpinMill
 
     private
 
+    def plan: (Array[FactoryDefinition] chain, Array[untyped] traits) -> Plan
+    def make: (Array[FactoryDefinition] chain, Plan plan, Resolved resolved) -> untyped
     def collect_layers: (Array[FactoryDefinition] chain, Array[untyped] trait_names) -> Array[FactoryDefinition | TraitDefinition]
     def find_trait_in_chain: (Array[FactoryDefinition] chain, Symbol trait_key) -> TraitDefinition
-    def evaluate_attributes: (Array[FactoryDefinition | TraitDefinition] layers, Hash[untyped, untyped] overrides, Symbol strategy) -> Resolved
-    def apply_all_attributes: (Array[FactoryDefinition | TraitDefinition] layers, Hash[Symbol, untyped] attrs, Hash[Symbol, untyped] transients, Hash[Symbol, untyped] overrides) -> nil
-    def apply_all_associations: (Array[FactoryDefinition | TraitDefinition] layers, Hash[Symbol, untyped] attrs, Hash[Symbol, untyped] overrides, Symbol strategy) -> nil
+    def resolve: (Plan plan, Hash[untyped, untyped] overrides, create: bool) -> Resolved
     def normalize_overrides: (Hash[untyped, untyped] overrides) -> Hash[Symbol, untyped]
-    def extract_transients: (Array[FactoryDefinition | TraitDefinition] layers, Hash[Symbol, untyped] overrides) -> Hash[Symbol, untyped]
-    def apply_layer_attributes: (FactoryDefinition | TraitDefinition layer, Hash[Symbol, untyped] attrs, Hash[Symbol, untyped] transients, Hash[Symbol, untyped] overrides) -> nil
-    def apply_layer_associations: (FactoryDefinition | TraitDefinition layer, Hash[Symbol, untyped] attrs, Hash[Symbol, untyped] overrides, Symbol strategy) -> nil
-    def resolve_association: (AssociationEntry assoc, Hash[Symbol, untyped] attrs, Hash[Symbol, untyped] overrides, Symbol strategy) -> nil
-    def build_associated_record: (AssociationEntry assoc, Hash[Symbol, untyped] attrs, Symbol strategy) -> nil
+    def extract_transients: (Plan plan, Hash[Symbol, untyped] given) -> Hash[Symbol, untyped]
+    def resolve_association: (AssociationEntry assoc, Plan plan, Hash[Symbol, untyped] given, bool create) -> nil
     def extract_id: (untyped record) -> untyped
     def instantiate: (FactoryDefinition factory, Hash[Symbol, untyped] attrs) -> untyped
     def persist: (FactoryDefinition factory, untyped record) -> untyped
@@ -157,6 +178,8 @@ module SpinMill
   end
 
   class Registry
+    OPTIONS: Array[Symbol]
+
     @factories: Hash[Symbol, FactoryDefinition]
     @sequences: Hash[Symbol, Sequence]
 
@@ -165,9 +188,6 @@ module SpinMill
     def sequence: (Symbol | String name, ?Integer start) ?{ (Integer) -> untyped } -> Sequence
     def next: (Symbol | String name) -> untyped
     def rewind_sequences!: () -> nil
-    def each_attribute: () { (AttributeEntry) -> untyped } -> nil
-    def each_association: () { (AssociationEntry) -> untyped } -> nil
-    def each_transient: () { (TransientEntry) -> untyped } -> nil
     def attributes_for: (Symbol | String name, *untyped traits, **untyped overrides) -> Hash[Symbol, untyped]
     def build: (Symbol | String name, *untyped traits, **untyped overrides) -> untyped
     def create: (Symbol | String name, *untyped traits, **untyped overrides) -> untyped

@@ -9,6 +9,8 @@ require_relative "sequence"
 module SpinMill
   # Explicit registry of factories and sequences (no const_get, no autoloading).
   class Registry
+    OPTIONS = %i[class parent build_with save_with].freeze
+
     def initialize
       @factories = {}
       @sequences = {}
@@ -17,6 +19,9 @@ module SpinMill
 
     def define(name, **options, &)
       raise ArgumentError, "define requires a block" unless block_given?
+
+      unknown = options.keys - OPTIONS
+      raise ArgumentError, "unknown options #{unknown.join(", ")}: use class, parent, build_with and save_with" unless unknown.empty?
 
       key = normalize_key(name)
       parent_name = options[:parent] ? normalize_key(options[:parent]) : nil

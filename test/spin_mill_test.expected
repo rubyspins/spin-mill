@@ -18,3 +18,15 @@ build_list=user2@example.com:false,user3@example.com:false
 build_with=built:Lin|guest
 nil_assoc=nil
 cycle_err=cyclic factory parent :cycle_a
+derived_trait=bob@example.com derived_child=kid@example.com
+sequence_kept=role-1
+transient_child=kid transient_passed=mine
+assoc_trait=1|for 1|next=2
+assoc_nil=for nil|next=3
+assoc_build=for nil|next=4
+own_default=["a"]
+err_unsaved=SpinMill::NotSavedError:factory :unsaved: save returned false
+err_attribute=SpinMill::UnknownAttributeError:unknown attribute :nmae
+err_circular=SpinMill::CircularAttributeError:attribute :name depends on itself
+err_option=unknown options saves_with: use class, parent, build_with and save_with
+threads=800

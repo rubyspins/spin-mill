@@ -3,6 +3,7 @@
 
 require_relative "definition"
 require_relative "errors"
+require_relative "plan"
 
 module SpinMill
   # Evaluated attribute and transient hashes for one factory invocation.
@@ -15,37 +16,36 @@ module SpinMill
     end
   end
 
-  # Evaluates a factory chain + traits + overrides into attributes, built objects, or created records.
+  # Turns a factory chain, traits and overrides into attributes, built objects or created records.
   class Builder
     def initialize(registry) = (@registry = registry)
 
-    def attributes_for(name, traits, overrides)
-      chain = @registry.factory_chain(name)
-      layers = collect_layers(chain, traits)
-      evaluate_attributes(layers, overrides, :attributes).attrs
-    end
+    def attributes_for(name, traits, overrides) = resolve(plan(@registry.factory_chain(name), traits), overrides, create: false).attrs
 
     def build(name, traits, overrides)
       chain = @registry.factory_chain(name)
-      layers = collect_layers(chain, traits)
-      resolved = evaluate_attributes(layers, overrides, :build)
-      record = instantiate(chain.last, resolved.attrs)
-      run_hooks(layers, :after_build, record, resolved.transients)
-      record
+      plan = plan(chain, traits)
+      make(chain, plan, resolve(plan, overrides, create: false))
     end
 
     def create(name, traits, overrides)
       chain = @registry.factory_chain(name)
-      layers = collect_layers(chain, traits)
-      resolved = evaluate_attributes(layers, overrides, :create)
-      record = instantiate(chain.last, resolved.attrs)
-      run_hooks(layers, :after_build, record, resolved.transients)
-      saved = persist(chain.last, record)
-      run_hooks(layers, :after_create, saved, resolved.transients)
+      plan = plan(chain, traits)
+      resolved = resolve(plan, overrides, create: true)
+      saved = persist(chain.last, make(chain, plan, resolved))
+      run_hooks(plan.layers, :after_create, saved, resolved.transients)
       saved
     end
 
     private
+
+    def plan(chain, traits) = Plan.new(collect_layers(chain, traits))
+
+    def make(chain, plan, resolved)
+      record = instantiate(chain.last, resolved.attrs)
+      run_hooks(plan.layers, :after_build, record, resolved.transients)
+      record
+    end
 
     def collect_layers(chain, trait_names)
       layers = chain.dup
@@ -69,24 +69,15 @@ module SpinMill
       raise UnknownTraitError, "unknown trait #{trait_key.inspect} for factory #{factory_name.inspect}" # strict: allow formatting error message
     end
 
-    def evaluate_attributes(layers, overrides, strategy)
-      clean_overrides = normalize_overrides(overrides)
-      transients = extract_transients(layers, clean_overrides)
-      attrs = {}
-      apply_all_attributes(layers, attrs, transients, clean_overrides)
-      apply_all_associations(layers, attrs, clean_overrides, strategy)
-      clean_overrides.each { |key, value| attrs[key] = value }
-      Resolved.new(attrs, transients)
-    end
-
-    def apply_all_attributes(layers, attrs, transients, overrides)
-      layers.each { |layer| apply_layer_attributes(layer, attrs, transients, overrides) }
-      nil
-    end
-
-    def apply_all_associations(layers, attrs, overrides, strategy)
-      layers.each { |layer| apply_layer_associations(layer, attrs, overrides, strategy) }
-      nil
+    def resolve(plan, overrides, create:)
+      given = normalize_overrides(overrides)
+      transients = extract_transients(plan, given)
+      blank = []
+      plan.associations.each_value do |assoc|
+        blank << assoc.foreign_key
+        resolve_association(assoc, plan, given, create)
+      end
+      Resolved.new(Values.new(plan.attributes, given, blank, transients).to_h, transients)
     end
 
     def normalize_overrides(overrides)
@@ -95,48 +86,23 @@ module SpinMill
       out
     end
 
-    def extract_transients(layers, overrides)
+    def extract_transients(plan, given)
       result = {}
-      layers.each do |layer|
-        layer.each_transient do |entry| # strict: allow layer is FactoryDefinition or TraitDefinition
-          key = entry.name.to_sym # strict: allow TransientEntry#name is Symbol
-          result[key] = overrides.key?(key) ? overrides.delete(key) : entry.evaluate # strict: allow TransientEntry#evaluate
-        end
+      plan.transients.each do |key, entry|
+        result[key.to_sym] = given.key?(key) ? given.delete(key) : entry.evaluate
       end
       result
     end
 
-    def apply_layer_attributes(layer, attrs, transients, overrides)
-      layer.each_attribute do |entry| # strict: allow layer is FactoryDefinition or TraitDefinition
-        key = entry.name.to_sym # strict: allow AttributeEntry#name is Symbol
-        attrs[key] = overrides.key?(key) ? overrides[key] : entry.evaluate(attrs, transients) # strict: allow AttributeEntry#evaluate
+    # Sets the foreign key from the record that was passed, or from a new one when creating.
+    def resolve_association(assoc, plan, given, create)
+      key = assoc.foreign_key
+      if given.key?(assoc.name)
+        supplied = given.delete(assoc.name)
+        given[key] = supplied.nil? ? nil : extract_id(supplied) # strict: allow supplied override may be any record or nil
+      elsif create && !given.key?(key) && !plan.attributes.key?(key)
+        given[key] = extract_id(@registry.create(assoc.factory))
       end
-      nil
-    end
-
-    def apply_layer_associations(layer, attrs, overrides, strategy)
-      layer.each_association do |assoc| # strict: allow layer is FactoryDefinition or TraitDefinition
-        resolve_association(assoc, attrs, overrides, strategy)
-      end
-      nil
-    end
-
-    def resolve_association(assoc, attrs, overrides, strategy)
-      if overrides.key?(assoc.name)
-        supplied = overrides.delete(assoc.name)
-        attrs[assoc.foreign_key] = extract_id(supplied) unless supplied.nil? # strict: allow supplied override may be any record or nil
-      elsif !overrides.key?(assoc.foreign_key) && !attrs.key?(assoc.foreign_key)
-        build_associated_record(assoc, attrs, strategy)
-      end
-      nil
-    end
-
-    def build_associated_record(assoc, attrs, strategy)
-      return nil if strategy == :attributes
-
-      record = strategy == :create ? @registry.create(assoc.factory) : @registry.build(assoc.factory)
-      record_id = extract_id(record)
-      attrs[assoc.foreign_key] = record_id unless record_id.nil?
       nil
     end
 
@@ -154,9 +120,11 @@ module SpinMill
 
     def persist(factory, record)
       custom = factory.save_with
-      return custom.call(record) if custom # strict: allow custom save_with Proc
+      return custom.call(record) || record if custom # strict: allow custom save_with Proc
 
-      record.save # strict: allow model persistence hook
+      saved = record.save # strict: allow model persistence hook
+      raise NotSavedError, "factory #{factory.name.inspect}: save returned false" if saved == false # strict: allow save answers anything
+
       record
     end
 

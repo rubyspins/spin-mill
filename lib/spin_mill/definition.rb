@@ -7,6 +7,13 @@ require_relative "sequence"
 module SpinMill
   UNSET = Object.new
 
+  # A default's own copy for each record, so that changing one record leaves the next alone.
+  def self.fresh(value)
+    return value unless value.is_a?(String) || value.is_a?(Array) || value.is_a?(Hash)
+
+    value.dup # strict: allow one of three classes that all have dup
+  end
+
   # One attribute declaration inside a factory or trait.
   class AttributeEntry
     attr_reader :name, :value, :block, :sequence
@@ -18,11 +25,11 @@ module SpinMill
       @sequence = sequence
     end
 
-    def evaluate(attrs = nil, transients = nil)
+    def evaluate(attrs, transients)
       return @sequence.next if @sequence
       return evaluate_block(attrs, transients) if @block
 
-      @value
+      SpinMill.fresh(@value)
     end
 
     private
@@ -58,7 +65,7 @@ module SpinMill
     end
 
     def evaluate
-      @block ? @block.call : @default # strict: allow lazy transient default block
+      @block ? @block.call : SpinMill.fresh(@default) # strict: allow lazy transient default block
     end
   end
 
@@ -116,21 +123,6 @@ module SpinMill
 
     def rewind_sequences!
       @sequences.each(&:rewind!)
-      nil
-    end
-
-    def each_attribute(&)
-      @attributes.each(&)
-      nil
-    end
-
-    def each_association(&)
-      @associations.each(&)
-      nil
-    end
-
-    def each_transient(&)
-      @transients.each(&)
       nil
     end
 
