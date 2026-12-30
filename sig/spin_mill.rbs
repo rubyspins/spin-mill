@@ -1,23 +1,206 @@
 # Public signatures of SpinMill, written by hand, and shipped in the gem.
-#
-# They describe what the code does, not what we would like it to do: a Spinel build with
-# `--rbs sig` trusts them and emits native code from them, so a wrong signature here is a
-# wrong program there. Keep them in step with lib/: bin/verify validates them with
-# `rbs -I sig validate` and builds the parity test with them under `--strict-rbs` and
-# `-DSP_RBS_CHECK`.
-#
-# A parameter the code checks itself stays typed for its callers, and the check stays in
-# the code: label still raises ArgumentError for nil, which every signed slot accepts.
+# A Spinel build with `--rbs sig` trusts them, so keep them in step with lib/:
+# bin/verify validates them with `rbs -I sig validate` and builds the parity test
+# with `--strict-rbs` and `-DSP_RBS_CHECK`.
 module SpinMill
   VERSION: String
+  UNSET: Object
+  REGISTRY: Registry
 
-  # How many times the library body has run (1 once loaded, whatever the require order).
-  def self.init_count: () -> Integer
+  def self.registry: () -> Registry
+  def self.define: (Symbol | String name, **untyped options) { (FactoryDefinition) -> untyped } -> FactoryDefinition
+  def self.sequence: (Symbol | String name, ?Integer start) ?{ (Integer) -> untyped } -> Sequence
+  def self.next: (Symbol | String name) -> untyped
+  def self.rewind_sequences!: () -> nil
+  def self.attributes_for: (Symbol | String name, *untyped traits, **untyped overrides) -> Hash[Symbol, untyped]
+  def self.build: (Symbol | String name, *untyped traits, **untyped overrides) -> untyped
+  def self.create: (Symbol | String name, *untyped traits, **untyped overrides) -> untyped
+  def self.build_list: (Symbol | String name, Integer count, *untyped traits, **untyped overrides) -> Array[untyped]
+  def self.create_list: (Symbol | String name, Integer count, *untyped traits, **untyped overrides) -> Array[untyped]
+  def self.reset!: () -> nil
+  def self.fresh: (untyped value) -> untyped
 
-  # The name trimmed and upcased, with "!". Raises ArgumentError for nil or a blank name.
-  def self.label: (String name) -> String
+  class Error < StandardError
+  end
 
-  # The non-empty tags, trimmed, joined with separator. nil tags are skipped. Raises
-  # ArgumentError unless tags is an Array.
-  def self.join_tags: (Array[untyped] tags, ?String separator) -> String
+  class UnknownFactoryError < Error
+  end
+
+  class UnknownTraitError < Error
+  end
+
+  class UnknownSequenceError < Error
+  end
+
+  class UnknownAttributeError < Error
+  end
+
+  class CircularAttributeError < Error
+  end
+
+  class NotSavedError < Error
+  end
+
+  class Sequence
+    attr_reader name: Symbol
+
+    def initialize: (Symbol | String name, ?Integer start) ?{ (Integer) -> untyped } -> void
+    def next: () -> untyped
+    def rewind!: () -> nil
+  end
+
+  class AttributeEntry
+    attr_reader name: Symbol
+    attr_reader value: untyped
+    attr_reader block: untyped
+    attr_reader sequence: Sequence?
+
+    def initialize: (name: Symbol, ?value: untyped, ?block: untyped, ?sequence: Sequence?) -> void
+    def evaluate: (Values attrs, Hash[Symbol, untyped] transients) -> untyped
+
+    private
+
+    def evaluate_block: (Values attrs, Hash[Symbol, untyped] transients) -> untyped
+  end
+
+  class AssociationEntry
+    attr_reader name: Symbol
+    attr_reader factory: Symbol
+    attr_reader foreign_key: Symbol
+
+    def initialize: (name: Symbol, factory: Symbol, foreign_key: Symbol) -> void
+  end
+
+  class TransientEntry
+    attr_reader name: Symbol
+    attr_reader default: untyped
+    attr_reader block: untyped
+
+    def initialize: (name: Symbol, ?default: untyped, ?block: untyped) -> void
+    def evaluate: () -> untyped
+  end
+
+  module DefinitionDsl
+    attr_reader attributes: Array[AttributeEntry]
+    attr_reader associations: Array[AssociationEntry]
+    attr_reader transients: Array[TransientEntry]
+    attr_reader after_build_hooks: Array[untyped]
+    attr_reader after_create_hooks: Array[untyped]
+
+    def attr: (Symbol | String name, ?untyped value) ?{ (Values, Hash[Symbol, untyped]) -> untyped } -> self
+    def sequence: (Symbol | String name, ?Integer start) ?{ (Integer) -> untyped } -> self
+    def belongs_to: (Symbol | String name, factory: Symbol | String, foreign_key: Symbol | String) -> self
+    def transient: (Symbol | String name, ?untyped default) ?{ () -> untyped } -> self
+    def after_build: () { (untyped, Hash[Symbol, untyped]) -> untyped } -> self
+    def after_create: () { (untyped, Hash[Symbol, untyped]) -> untyped } -> self
+    def rewind_sequences!: () -> nil
+
+    private
+
+    def init_dsl: () -> nil
+    def normalize_key: (Symbol | String value) -> Symbol
+  end
+
+  class TraitDefinition
+    include DefinitionDsl
+
+    attr_reader name: Symbol
+
+    def initialize: (Symbol name) -> void
+  end
+
+  class FactoryDefinition
+    include DefinitionDsl
+
+    attr_reader name: Symbol
+    attr_reader model_class: untyped
+    attr_reader parent_name: Symbol?
+    attr_reader build_with: untyped
+    attr_reader save_with: untyped
+
+    def initialize: (name: Symbol, model_class: untyped, ?parent_name: Symbol?, ?build_with: untyped, ?save_with: untyped) -> void
+    def trait: (Symbol | String name) { (TraitDefinition) -> untyped } -> self
+    def find_trait: (Symbol name) -> TraitDefinition?
+    def rewind_sequences!: () -> nil
+  end
+
+  class Plan
+    attr_reader layers: Array[FactoryDefinition | TraitDefinition]
+    attr_reader attributes: Hash[Symbol, AttributeEntry]
+    attr_reader associations: Hash[Symbol, AssociationEntry]
+    attr_reader transients: Hash[Symbol, TransientEntry]
+
+    def initialize: (Array[FactoryDefinition | TraitDefinition] layers) -> void
+
+    private
+
+    def add: (FactoryDefinition | TraitDefinition layer) -> nil
+  end
+
+  class Values
+    def initialize: (Hash[Symbol, AttributeEntry] entries, Hash[Symbol, untyped] given, Array[Symbol] blank, Hash[Symbol, untyped] transients) -> void
+    def []: (Symbol | String name) -> untyped
+    def key?: (Symbol | String name) -> bool
+    def to_h: () -> Hash[Symbol, untyped]
+
+    private
+
+    def missing: (Symbol key) -> nil
+  end
+
+  class Resolved
+    attr_reader attrs: Hash[Symbol, untyped]
+    attr_reader transients: Hash[Symbol, untyped]
+
+    def initialize: (Hash[Symbol, untyped] attrs, Hash[Symbol, untyped] transients) -> void
+  end
+
+  class Builder
+    def initialize: (Registry registry) -> void
+    def attributes_for: (Symbol | String name, Array[untyped] traits, Hash[untyped, untyped] overrides) -> Hash[Symbol, untyped]
+    def build: (Symbol | String name, Array[untyped] traits, Hash[untyped, untyped] overrides) -> untyped
+    def create: (Symbol | String name, Array[untyped] traits, Hash[untyped, untyped] overrides) -> untyped
+
+    private
+
+    def plan: (Array[FactoryDefinition] chain, Array[untyped] traits) -> Plan
+    def make: (Array[FactoryDefinition] chain, Plan plan, Resolved resolved) -> untyped
+    def collect_layers: (Array[FactoryDefinition] chain, Array[untyped] trait_names) -> Array[FactoryDefinition | TraitDefinition]
+    def find_trait_in_chain: (Array[FactoryDefinition] chain, Symbol trait_key) -> TraitDefinition
+    def resolve: (Plan plan, Hash[untyped, untyped] overrides, create: bool) -> Resolved
+    def normalize_overrides: (Hash[untyped, untyped] overrides) -> Hash[Symbol, untyped]
+    def extract_transients: (Plan plan, Hash[Symbol, untyped] given) -> Hash[Symbol, untyped]
+    def resolve_association: (AssociationEntry assoc, Plan plan, Hash[Symbol, untyped] given, bool create) -> nil
+    def extract_id: (untyped record) -> untyped
+    def instantiate: (FactoryDefinition factory, Hash[Symbol, untyped] attrs) -> untyped
+    def persist: (FactoryDefinition factory, untyped record) -> untyped
+    def run_hooks: (Array[FactoryDefinition | TraitDefinition] layers, Symbol kind, untyped record, Hash[Symbol, untyped] transients) -> nil
+  end
+
+  class Registry
+    OPTIONS: Array[Symbol]
+
+    @factories: Hash[Symbol, FactoryDefinition]
+    @sequences: Hash[Symbol, Sequence]
+
+    def initialize: () -> void
+    def define: (Symbol | String name, **untyped options) { (FactoryDefinition) -> untyped } -> FactoryDefinition
+    def sequence: (Symbol | String name, ?Integer start) ?{ (Integer) -> untyped } -> Sequence
+    def next: (Symbol | String name) -> untyped
+    def rewind_sequences!: () -> nil
+    def attributes_for: (Symbol | String name, *untyped traits, **untyped overrides) -> Hash[Symbol, untyped]
+    def build: (Symbol | String name, *untyped traits, **untyped overrides) -> untyped
+    def create: (Symbol | String name, *untyped traits, **untyped overrides) -> untyped
+    def build_list: (Symbol | String name, Integer count, *untyped traits, **untyped overrides) -> Array[untyped]
+    def create_list: (Symbol | String name, Integer count, *untyped traits, **untyped overrides) -> Array[untyped]
+    def factory_chain: (Symbol | String name) -> Array[FactoryDefinition]
+    def reset!: () -> nil
+
+    private
+
+    def build_definition: (Symbol key, Symbol? parent_name, FactoryDefinition? parent, Hash[untyped, untyped] options) -> FactoryDefinition
+    def fetch_factory: (Symbol key) -> FactoryDefinition
+    def validate_count: (Integer count) -> void
+    def normalize_key: (Symbol | String value) -> Symbol
+  end
 end
