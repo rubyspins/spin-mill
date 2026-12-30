@@ -146,3 +146,40 @@ end
 puts "err_factory=#{refusal { SpinMill.build(:missing) }}"
 puts "err_trait=#{refusal { SpinMill.build(:user, :ghost) }}"
 puts "err_seq=#{refusal { SpinMill.next(:missing_seq) }}"
+
+# Derived lazy attr blocks (arity 1 & 2), build_list, after_build before save, build_with:, nil belongs_to, cyclic parent
+hook_order = []
+SpinMill.define(:derived_user, class: FakeUser) do |f|
+  f.transient(:tag, "vip")
+  f.attr(:name, "Ada")
+  f.attr(:email) { |a| "#{a[:name].downcase}@example.com" }
+  f.attr(:role) { |a, tr| "#{a[:name].downcase}-#{tr[:tag]}" }
+  f.after_build { |u, _tr| hook_order << "build:#{u.saved}" }
+  f.after_create { |u, _tr| hook_order << "create:#{u.saved}" }
+end
+derived = SpinMill.create(:derived_user, tag: "core")
+puts "derived=#{derived.email}|#{derived.role}|hooks=#{hook_order.join(",")}"
+
+built_list = SpinMill.build_list(:user, 2)
+puts "build_list=#{built_list.map { |u| "#{u.email}:#{u.saved}" }.join(",")}"
+
+SpinMill.define(:pair_user, class: FakeUser, build_with: ->(a) { FakeUser.new({ name: "built:#{a[:name]}", role: a[:role] }) }) do |f|
+  f.attr(:name, "Lin")
+  f.attr(:role, "guest")
+end
+built_custom = SpinMill.build(:pair_user)
+puts "build_with=#{built_custom.name}|#{built_custom.role}"
+
+nil_assoc = SpinMill.create(:post, user: nil)
+puts "nil_assoc=#{nil_assoc.user_id.inspect}"
+
+SpinMill.define(:cycle_a, class: FakeUser) { |f| f.attr(:name, "A") }
+SpinMill.define(:cycle_b, parent: :cycle_a) { |f| f.attr(:name, "B") }
+SpinMill.define(:cycle_a, parent: :cycle_b) { |f| f.attr(:name, "A") }
+cycle_err = begin
+  SpinMill.build(:cycle_a)
+  "missed"
+rescue ArgumentError => e
+  e.message
+end
+puts "cycle_err=#{cycle_err}"

@@ -18,11 +18,21 @@ module SpinMill
       @sequence = sequence
     end
 
-    def evaluate
+    def evaluate(attrs = nil, transients = nil)
       return @sequence.next if @sequence
-      return @block.call if @block # strict: allow lazy attribute block
+      return evaluate_block(attrs, transients) if @block
 
       @value
+    end
+
+    private
+
+    def evaluate_block(attrs, transients)
+      case @block.arity # strict: allow Proc#arity on lazy attribute block
+      when 0 then @block.call # strict: allow 0-arg lazy attribute block
+      when 1 then @block.call(attrs) # strict: allow 1-arg lazy attribute block
+      else @block.call(attrs, transients) # strict: allow 2-arg lazy attribute block
+      end
     end
   end
 
@@ -106,6 +116,21 @@ module SpinMill
 
     def rewind_sequences!
       @sequences.each(&:rewind!)
+      nil
+    end
+
+    def each_attribute(&)
+      @attributes.each(&)
+      nil
+    end
+
+    def each_association(&)
+      @associations.each(&)
+      nil
+    end
+
+    def each_transient(&)
+      @transients.each(&)
       nil
     end
 

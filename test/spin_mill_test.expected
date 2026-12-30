@@ -13,3 +13,8 @@ seq_after=slug-10|user1@example.com
 err_factory=SpinMill::UnknownFactoryError:unknown factory :missing
 err_trait=SpinMill::UnknownTraitError:unknown trait :ghost for factory :user
 err_seq=SpinMill::UnknownSequenceError:unknown sequence :missing_seq
+derived=ada@example.com|ada-core|hooks=build:false,create:true
+build_list=user2@example.com:false,user3@example.com:false
+build_with=built:Lin|guest
+nil_assoc=nil
+cycle_err=cyclic factory parent :cycle_a

@@ -73,14 +73,14 @@ module SpinMill
       clean_overrides = normalize_overrides(overrides)
       transients = extract_transients(layers, clean_overrides)
       attrs = {}
-      apply_all_attributes(layers, attrs, clean_overrides)
+      apply_all_attributes(layers, attrs, transients, clean_overrides)
       apply_all_associations(layers, attrs, clean_overrides, strategy)
       clean_overrides.each { |key, value| attrs[key] = value }
       Resolved.new(attrs, transients)
     end
 
-    def apply_all_attributes(layers, attrs, overrides)
-      layers.each { |layer| apply_layer_attributes(layer, attrs, overrides) }
+    def apply_all_attributes(layers, attrs, transients, overrides)
+      layers.each { |layer| apply_layer_attributes(layer, attrs, transients, overrides) }
       nil
     end
 
@@ -98,7 +98,7 @@ module SpinMill
     def extract_transients(layers, overrides)
       result = {}
       layers.each do |layer|
-        layer.transients.each do |entry| # strict: allow layer is FactoryDefinition or TraitDefinition
+        layer.each_transient do |entry| # strict: allow layer is FactoryDefinition or TraitDefinition
           key = entry.name.to_sym # strict: allow TransientEntry#name is Symbol
           result[key] = overrides.key?(key) ? overrides.delete(key) : entry.evaluate # strict: allow TransientEntry#evaluate
         end
@@ -106,16 +106,16 @@ module SpinMill
       result
     end
 
-    def apply_layer_attributes(layer, attrs, overrides)
-      layer.attributes.each do |entry| # strict: allow layer is FactoryDefinition or TraitDefinition
+    def apply_layer_attributes(layer, attrs, transients, overrides)
+      layer.each_attribute do |entry| # strict: allow layer is FactoryDefinition or TraitDefinition
         key = entry.name.to_sym # strict: allow AttributeEntry#name is Symbol
-        attrs[key] = overrides.key?(key) ? overrides[key] : entry.evaluate # strict: allow AttributeEntry#evaluate
+        attrs[key] = overrides.key?(key) ? overrides[key] : entry.evaluate(attrs, transients) # strict: allow AttributeEntry#evaluate
       end
       nil
     end
 
     def apply_layer_associations(layer, attrs, overrides, strategy)
-      layer.associations.each do |assoc| # strict: allow layer is FactoryDefinition or TraitDefinition
+      layer.each_association do |assoc| # strict: allow layer is FactoryDefinition or TraitDefinition
         resolve_association(assoc, attrs, overrides, strategy)
       end
       nil
