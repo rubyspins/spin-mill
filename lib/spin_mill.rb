@@ -2,34 +2,25 @@
 # strict: true
 
 require_relative "spin_mill/version"
+require_relative "spin_mill/errors"
+require_relative "spin_mill/sequence"
+require_relative "spin_mill/definition"
+require_relative "spin_mill/builder"
+require_relative "spin_mill/registry"
 
+# Build test records with explicit factories, sequences, traits, and associations.
 module SpinMill
-  @init_count = (@init_count || 0) + 1
+  REGISTRY = Registry.new
 
-  def self.init_count = @init_count
-
-  # Format a trimmed label with an exclamation mark.
-  # Raises ArgumentError when the input is nil or blank.
-  def self.label(name)
-    raise ArgumentError, "name must be a non-empty String" unless name.is_a?(String)
-
-    trimmed = name.strip
-    raise ArgumentError, "name must not be blank" if trimmed.empty?
-
-    trimmed.upcase + "!"
-  end
-
-  # Join non-empty tokens with a separator while preserving Unicode characters.
-  def self.join_tags(tags, separator = " · ")
-    raise ArgumentError, "tags must be an Array" unless tags.is_a?(Array)
-
-    cleaned = []
-    tags.each do |tag|
-      next if tag.nil?
-
-      text = tag.to_s.strip # strict: allow a tag may be any object
-      cleaned << text unless text.empty?
-    end
-    cleaned.join(separator)
-  end
+  def self.registry = REGISTRY
+  def self.define(name, **options, &) = REGISTRY.define(name, **options, &)
+  def self.sequence(name, start = 1, &) = REGISTRY.sequence(name, start, &)
+  def self.next(name) = REGISTRY.next(name)
+  def self.rewind_sequences! = REGISTRY.rewind_sequences!
+  def self.attributes_for(name, *traits, **overrides) = REGISTRY.attributes_for(name, *traits, **overrides)
+  def self.build(name, *traits, **overrides) = REGISTRY.build(name, *traits, **overrides)
+  def self.create(name, *traits, **overrides) = REGISTRY.create(name, *traits, **overrides)
+  def self.build_list(name, count, *traits, **overrides) = REGISTRY.build_list(name, count, *traits, **overrides)
+  def self.create_list(name, count, *traits, **overrides) = REGISTRY.create_list(name, count, *traits, **overrides)
+  def self.reset! = REGISTRY.reset!
 end
