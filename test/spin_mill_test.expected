@@ -1,4 +1,4 @@
-version=0.1.0
+version=0.1.1
 attrs=user1@example.com|Alice 1|member|true
 built=user2@example.com|admin|false|saved=false
 created=1|user3@example.com|Bob|admin|saved=true
